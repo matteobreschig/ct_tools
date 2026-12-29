@@ -20,6 +20,7 @@ class UpdateBlueprintPrice implements ShouldQueue
     public int $tries = 0; // unlimited — retryUntil() sets the deadline instead
 
     public TrackedBlueprint $trackedBlueprint;
+
     public bool $registerAllPrices;
 
     /**
@@ -47,40 +48,41 @@ class UpdateBlueprintPrice implements ShouldQueue
     public function handle(): void
     {
         $client = new CTApiClient($this->trackedBlueprint->user);
-        foreach($this->trackedBlueprint->languages as $language) {
+        foreach ($this->trackedBlueprint->languages as $language) {
             try {
                 $response = $client->get('/marketplace/products', ['blueprint_id' => $this->trackedBlueprint->blueprint_id, 'language' => Str::lower($language->getLabel())]);
             } catch (ApiRateLimitException) {
                 $this->release(10);
+
                 return;
             } catch (RequestException $e) {
                 if ($e->response?->status() === 429) {
                     $this->release(10);
+
                     return;
                 }
                 throw $e;
             }
-            if($response->successful()) {
+            if ($response->successful()) {
                 $responseData = $response->json();
-                foreach($responseData[$this->trackedBlueprint->blueprint_id] as $item) {
-                    if(($item['price_cents'] / 100) < $this->trackedBlueprint->price) {
-                        if((int)$item['quantity'] >= $this->trackedBlueprint->minimum_quantity) {
+                foreach ($responseData[$this->trackedBlueprint->blueprint_id] as $item) {
+                    if (($item['price']['cents'] / 100) < $this->trackedBlueprint->price) {
+                        if ((int) $item['quantity'] >= $this->trackedBlueprint->minimum_quantity) {
                             $conditionKey = ConditionType::fromApiLabel($item['properties_hash']['condition']);
-                            if($conditionKey === null) {
+                            if ($conditionKey === null) {
                                 continue;
                             }
-                            if($this->trackedBlueprint->conditions->contains(ConditionType::from($conditionKey))) {
-                                if($this->trackedBlueprint->ct_zero_only && !$item['user']['can_sell_sealed_with_ct_zero']) {
+                            if ($this->trackedBlueprint->conditions->contains(ConditionType::from($conditionKey))) {
+                                if ($this->trackedBlueprint->ct_zero_only && ! $item['user']['can_sell_sealed_with_ct_zero']) {
                                     continue;
-                                }
-                                else {
+                                } else {
                                     TrackedBlueprintNotification::updateOrCreate(
                                         [
-                                            'product_id' => $item['id']
+                                            'product_id' => $item['id'],
                                         ],
                                         [
                                             'tracked_blueprint_id' => $this->trackedBlueprint->id,
-                                            'price' => $item['price_cents'] / 100,
+                                            'price' => $item['price']['cents'] / 100,
                                             'quantity' => $item['quantity'],
                                             'condition' => ConditionType::fromApiLabel($item['properties_hash']['condition']),
                                             'language' => $language->getLabel(),
